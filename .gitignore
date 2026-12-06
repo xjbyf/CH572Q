@@ -1,0 +1,20 @@
+# ===== 编译产物（MounRiver Studio / RISC-V GCC）=====
+obj/
+*.o
+*.d
+*.lst
+*.map
+*.hex
+*.bin
+*.elf
+*.s19
+*.srec
+
+# ===== 编辑器/系统临时文件 =====
+*.tmp
+*.bak
+*.swp
+*~
+Thumbs.db
+Desktop.ini
+.DS_Store
