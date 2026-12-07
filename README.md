@@ -82,13 +82,13 @@ CH572Q_BLE_UART/
 
 ## 4. BLE 协议
 
-128 位 UUID（兼容 Nordic UART Service 的通用上位机，如 nRF Connect、Serial Bluetooth Terminal）：
+16 位 UUID（HM-10/CC2540 经典透传服务，nRF Connect、Serial Bluetooth Terminal 等通用上位机可直接识别）：
 
 | 角色 | UUID | 属性 |
 | --- | --- | --- |
-| Service | `6E400001-B5A3-F393-E0A9-E50E24DCCA9E` | 广播中包含 |
-| RX（主机→串口） | `6E400002-B5A3-F393-E0A9-E50E24DCCA9E` | Write / Write Without Response |
-| TX（串口→主机） | `6E400003-B5A3-F393-E0A9-E50E24DCCA9E` | Notify（需写 CCCD 0x0001） |
+| Service | `0xFFE0` | 广播中包含 |
+| RX（主机→串口） | `0xFFE1` | Write / Write Without Response |
+| TX（串口→主机） | `0xFFE2` | Notify（需写 CCCD 0x0001） |
 
 - 设备名：`CH572Q-BLE-UART`（`APP_BLE_DEVICE_NAME` 可改，上限 20 字符）
 - 广播间隔 100ms，连接后延时 500ms 请求 7.5–15ms 连接间隔，800ms 后请求 2M PHY
@@ -129,7 +129,7 @@ CH572Q_BLE_UART/
 | --- | --- |
 | 改波特率/引脚 | `App/include/app_config.h` |
 | 改设备名/广播间隔/连接参数 | `App/include/app_config.h` |
-| 改 UUID | `App/app_ble.c` 顶部 `appBleServUUID` / `appBleRxUUID` / `appBleTxUUID`（小端序） |
+| 改 UUID | `App/app_ble.c` 顶部 `APP_BLE_SERV_UUID` / `APP_BLE_RX_UUID` / `APP_BLE_TX_UUID`（16 位） |
 | 改缓冲区大小 | `APP_UART_TO_BLE_BUF_SIZE` / `APP_BLE_TO_UART_BUF_SIZE`（2 的幂） |
 | 业务层协议处理 | `appBle_WriteAttrCB()`（主机下行）与 `appBle_NotifyPoll()`（串口上行） |
 

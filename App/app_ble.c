@@ -2,12 +2,12 @@
  * File Name          : app_ble.c
  * Version            : V1.0
  * Date               : 2026-11-29
- * Description        : BLE 从机透传服务（GAP 从机 + GATT 自定义 128 位服务）
+ * Description        : BLE 从机透传服务（GAP 从机 + GATT 自定义 16 位服务）
  *
- * 服务定义（128 位 UUID，兼容 Nordic UART Service 的通用上位机）：
- *   Service : 6E400001-B5A3-F393-E0A9-E50E24DCCA9E
- *   RX 特征 : 6E400002-B5A3-F393-E0A9-E50E24DCCA9E  Write / Write Without Response
- *   TX 特征 : 6E400003-B5A3-F393-E0A9-E50E24DCCA9E  Notify
+ * 服务定义（16 位 UUID，HM-10/CC2540 经典透传服务，通用上位机可直接识别）：
+ *   Service : 0xFFE0
+ *   RX 特征 : 0xFFE1  Write / Write Without Response
+ *   TX 特征 : 0xFFE2  Notify
  *
  * 方向说明：
  *   手机/主机写入 RX  -> 串口发送
@@ -15,7 +15,7 @@
  *
  * 关键设计：
  *   1. 一个 TMOS 任务（appBleTaskID）承载全部 BLE 事件，避免多任务竞争。
- *   2. 广播包携带 128 位服务 UUID，扫描响应包携带完整设备名，便于主机过滤。
+ *   2. 广播包携带 16 位服务 UUID，扫描响应包携带完整设备名，便于主机过滤。
  *   3. 连接后延时请求连接参数（7.5~15ms）与 2M PHY，提升吞吐、降低延迟。
  *   4. 串口数据由周期定时器轮询取出并通过 Notify 发送，不占用中断上下文，
  *      协议栈缓冲不足时自动退让，下一轮继续。
@@ -50,25 +50,29 @@
 #define APP_ATTR_IDX_TX_VALUE    4u
 
 /*********************************************************************
- * 128 位 UUID 常量
+ * 16 位 UUID 常量
  *
- * 蓝牙空口按“最低有效字节在前”传输，而 UUID 字符串书写时最高有效字节在前，
- * 因此数组顺序与字符串相反。以 Service 为例：
- *   字符串：6E400001-B5A3-F393-E0A9-E50E24DCCA9E
- *   数组  ：9E CA DC 24 0E E5 A9 E0 93 F3 A3 B5 01 00 40 6E
- * 三个 UUID 仅第 12 字节不同（0x01 服务 / 0x02 RX / 0x03 TX）。
+ * 16 位 UUID 在空口按“低字节在前”传输，因此数组第一个元素是低字节
+ * （LO_UINT16），第二个是高字节（HI_UINT16）。
+ * 例如 0xFFE0 的数组为 {0xE0, 0xFF}。
+ *
+ * 三个 UUID：
+ *   0xFFE0  服务
+ *   0xFFE1  RX（主机写入）
+ *   0xFFE2  TX（Notify 上报）
  *********************************************************************/
-static const uint8_t appBleServUUID[ATT_UUID_SIZE] = {
-    0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0,
-    0x93, 0xF3, 0xA3, 0xB5, 0x01, 0x00, 0x40, 0x6E};
+#define APP_BLE_SERV_UUID   0xFFE0u
+#define APP_BLE_RX_UUID     0xFFE1u
+#define APP_BLE_TX_UUID     0xFFE2u
 
-static const uint8_t appBleRxUUID[ATT_UUID_SIZE] = {
-    0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0,
-    0x93, 0xF3, 0xA3, 0xB5, 0x02, 0x00, 0x40, 0x6E};
+static const uint8_t appBleServUUID[ATT_BT_UUID_SIZE] = {
+    LO_UINT16(APP_BLE_SERV_UUID), HI_UINT16(APP_BLE_SERV_UUID)};
 
-static const uint8_t appBleTxUUID[ATT_UUID_SIZE] = {
-    0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0,
-    0x93, 0xF3, 0xA3, 0xB5, 0x03, 0x00, 0x40, 0x6E};
+static const uint8_t appBleRxUUID[ATT_BT_UUID_SIZE] = {
+    LO_UINT16(APP_BLE_RX_UUID), HI_UINT16(APP_BLE_RX_UUID)};
+
+static const uint8_t appBleTxUUID[ATT_BT_UUID_SIZE] = {
+    LO_UINT16(APP_BLE_TX_UUID), HI_UINT16(APP_BLE_TX_UUID)};
 
 /*********************************************************************
  * 广播数据与扫描响应
@@ -77,9 +81,9 @@ static const uint8_t appBleTxUUID[ATT_UUID_SIZE] = {
  *   [0] 0x02        长度：后续 2 字节
  *   [1] 0x01        Flags 类型
  *   [2] 0x06        通用可发现 + 不支持经典蓝牙
- *   [3] 0x11        长度：后续 17 字节
- *   [4] 0x06        128 位服务 UUID（后续还有数据）
- *   [5..20]         Service UUID，小端序
+ *   [3] 0x03        长度：后续 3 字节
+ *   [4] 0x02        16 位服务 UUID（后续还有数据）
+ *   [5..6]          Service UUID 0xFFE0，低字节在前
  *
  * 扫描响应包：
  *   [0] 0x10        长度：后续 16 字节
@@ -89,10 +93,9 @@ static const uint8_t appBleTxUUID[ATT_UUID_SIZE] = {
 static uint8_t appAdvData[] = {
     0x02, GAP_ADTYPE_FLAGS,
     GAP_ADTYPE_FLAGS_GENERAL | GAP_ADTYPE_FLAGS_BREDR_NOT_SUPPORTED,
-    /* 128 位服务 UUID，便于主机按服务过滤 */
-    0x11, GAP_ADTYPE_128BIT_MORE,
-    0x9E, 0xCA, 0xDC, 0x24, 0x0E, 0xE5, 0xA9, 0xE0,
-    0x93, 0xF3, 0xA3, 0xB5, 0x01, 0x00, 0x40, 0x6E};
+    /* 16 位服务 UUID，便于主机按服务过滤 */
+    0x03, GAP_ADTYPE_16BIT_MORE,
+    LO_UINT16(APP_BLE_SERV_UUID), HI_UINT16(APP_BLE_SERV_UUID)};
 
 /* 扫描响应中携带完整设备名，长度字节 0x10 = 类型 1 字节 + 名称 15 字节 */
 static uint8_t appScanRspData[] = {
@@ -106,7 +109,7 @@ static uint8_t appDeviceName[GAP_DEVICE_NAME_LEN] = APP_BLE_DEVICE_NAME;
  * 特征值与属性表
  *
  * 属性表下标与含义（顺序不可随意调整，Notify 句柄按下标获取）：
- *   0：服务声明        128 位 Service UUID
+ *   0：服务声明        16 位声明类型（primaryServiceUUID）+ 16 位 Service UUID
  *   1：RX 特征声明     RX 的属性（Write / Write Without Response）
  *   2：RX 特征值       主机写入的数据暂存于此，再转交串口
  *   3：TX 特征声明     TX 的属性（Notify）
@@ -123,21 +126,25 @@ static uint8_t appBleTxValue[1];
 /* TX 的客户端配置描述符（CCCD），每个连接一份，此处仅支持 1 条连接 */
 static gattCharCfg_t appBleTxCfg[1];
 
-/* 服务声明体：128 位 UUID + 长度 */
-static const gattAttrType_t appBleService = {ATT_UUID_SIZE, appBleServUUID};
+/* 服务声明体：16 位 Service UUID + 长度 */
+static const gattAttrType_t appBleService = {ATT_BT_UUID_SIZE, appBleServUUID};
 
-/* GATT 属性表，注册后由协议栈自动分配属性句柄 */
+/* GATT 属性表，注册后由协议栈自动分配属性句柄。
+ * 注意：服务声明的“属性类型”必须是 standard 的 primaryServiceUUID(0x2800)，
+ *       真正的服务 UUID 放在 pValue 指向的 appBleService 里。
+ *       若把服务 UUID 直接写成属性类型，主机做服务发现时识别不出该服务，
+ *       表现为连接建立后卡住、最终超时。 */
 static gattAttribute_t appBleAttrTbl[] = {
     /* [0] 服务声明 */
-    {{ATT_UUID_SIZE, appBleServUUID}, GATT_PERMIT_READ, 0, (uint8_t *)&appBleService},
+    {{ATT_BT_UUID_SIZE, primaryServiceUUID}, GATT_PERMIT_READ, 0, (uint8_t *)&appBleService},
     /* [1] RX 特征声明 */
     {{ATT_BT_UUID_SIZE, characterUUID}, GATT_PERMIT_READ, 0, &appBleRxProps},
     /* [2] RX 特征值：主机下行数据入口 */
-    {{ATT_UUID_SIZE, appBleRxUUID}, GATT_PERMIT_WRITE, 0, appBleRxValue},
+    {{ATT_BT_UUID_SIZE, appBleRxUUID}, GATT_PERMIT_WRITE, 0, appBleRxValue},
     /* [3] TX 特征声明 */
     {{ATT_BT_UUID_SIZE, characterUUID}, GATT_PERMIT_READ, 0, &appBleTxProps},
     /* [4] TX 特征值：串口上行数据出口（无读权限） */
-    {{ATT_UUID_SIZE, appBleTxUUID}, 0, 0, appBleTxValue},
+    {{ATT_BT_UUID_SIZE, appBleTxUUID}, 0, 0, appBleTxValue},
     /* [5] TX 特征客户端配置（CCCD） */
     {{ATT_BT_UUID_SIZE, clientCharCfgUUID},
      GATT_PERMIT_READ | GATT_PERMIT_WRITE, 0, (uint8_t *)appBleTxCfg},

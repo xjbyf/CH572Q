@@ -4,10 +4,10 @@
  * Date               : 2026-11-29
  * Description        : BLE 从机透传服务接口
  *
- * 服务定义（128 位 UUID，兼容 Nordic UART Service 的通用上位机）：
- *   Service : 6E400001-B5A3-F393-E0A9-E50E24DCCA9E
- *   RX 特征 : 6E400002-B5A3-F393-E0A9-E50E24DCCA9E  Write / Write Without Response
- *   TX 特征 : 6E400003-B5A3-F393-E0A9-E50E24DCCA9E  Notify
+ * 服务定义（16 位 UUID，HM-10/CC2540 经典透传服务，通用上位机可直接识别）：
+ *   Service : 0xFFE0
+ *   RX 特征 : 0xFFE1  Write / Write Without Response
+ *   TX 特征 : 0xFFE2  Notify
  *
  * 使用说明：
  *   1. 在 GAPRole_PeripheralInit() 之后调用 app_ble_init()。
