@@ -127,7 +127,7 @@ int main(void)
      * GAPRole_PeripheralInit 初始化从机角色 */
     CH57x_BLEInit();
     HAL_Init();
-    (void)GAPRole_PeripheralInit();
+    if(GAPRole_PeripheralInit() != SUCCESS) { while(1); }
 
     /* 透传服务、广播与连接管理 */
     app_ble_init();

@@ -123,8 +123,8 @@ static uint8_t appBleTxProps = GATT_PROP_NOTIFY;                          /* 仅
 static uint8_t appBleRxValue[APP_BLE_RX_MAX];
 /* TX 特征无读权限，仅占位，满足协议栈对属性值指针非空的要求 */
 static uint8_t appBleTxValue[1];
-/* TX 的客户端配置描述符（CCCD），每个连接一份，此处仅支持 1 条连接 */
-static gattCharCfg_t appBleTxCfg[1];
+/* TX 的客户端配置描述符（CCCD），协议栈按 GATT_MAX_NUM_CONN 遍历，需 4 份 */
+static gattCharCfg_t appBleTxCfg[GATT_MAX_NUM_CONN];
 
 /* 服务声明体：16 位 Service UUID + 长度 */
 static const gattAttrType_t appBleService = {ATT_BT_UUID_SIZE, appBleServUUID};
@@ -295,11 +295,13 @@ void app_ble_init(void)
     (void)GAPBondMgr_SetParameter(GAPBOND_PERI_MITM_PROTECTION, sizeof(uint8_t), &mitm_enable);
     (void)GAPBondMgr_SetParameter(GAPBOND_PERI_IO_CAPABILITIES, sizeof(uint8_t), &io_cap);
 
-    /* GATT 服务：通用服务、GATT 服务器基础服务、自定义透传服务 */
-    (void)GGS_AddService(GATT_ALL_SERVICES);        /* GAP 通用服务（设备名、外观等） */
-    (void)GATTServApp_AddService(GATT_ALL_SERVICES);/* GATT 服务器基础服务 */
-    (void)appBle_AddService();                      /* 本工程的透传服务 */
-    (void)GGS_SetParameter(GGS_DEVICE_NAME_ATT, GAP_DEVICE_NAME_LEN, appDeviceName);
+    /* GATT 服务：通用服务、GATT 服务器基础服务、自定义透传服务
+     * 任一服务注册失败都意味着协议栈不完整，必须立即中止。
+     * 这里用死循环代替 assert，避免引入额外断言依赖。 */
+    if(GGS_AddService(GATT_ALL_SERVICES) != SUCCESS)       { while(1); }
+    if(GATTServApp_AddService(GATT_ALL_SERVICES) != SUCCESS){ while(1); }
+    if(appBle_AddService() != SUCCESS)                     { while(1); }
+    if(GGS_SetParameter(GGS_DEVICE_NAME_ATT, GAP_DEVICE_NAME_LEN, appDeviceName) != SUCCESS) { while(1); }
 
     /* 触发启动事件，在任务上下文中启动从机设备 */
     (void)tmos_set_event(appBleTaskID, APP_START_DEVICE_EVT);
@@ -369,7 +371,11 @@ static uint16_t appBle_ProcessEvent(uint8_t task_id, uint16_t events)
     /* 上电启动从机设备 */
     if(events & APP_START_DEVICE_EVT)
     {
-        (void)GAPRole_PeripheralStartDevice(appBleTaskID, &appBleBondCBs, &appBleRoleCBs);
+        if(GAPRole_PeripheralStartDevice(appBleTaskID, &appBleBondCBs, &appBleRoleCBs) != SUCCESS)
+        {
+            /* 启动失败，协议栈已无法正常工作，进入死循环等待复位 */
+            while(1);
+        }
         return (uint16_t)(events ^ APP_START_DEVICE_EVT);
     }
 
