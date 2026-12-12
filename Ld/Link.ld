@@ -1,10 +1,17 @@
 ENTRY( _start )
 
+/*
+ * CH572 实际 Flash 容量 256KB (0x00000 ~ 0x40000)。
+ * 固件区限制 0x00000 ~ 0x3B000 (236KB)，留出最后 4KB 给 SNV
+ * （存储 BLE bond 密钥），避免代码/常量覆盖掉协议栈保存的绑定信息。
+ * SNV 配置见 CONFIG.h: BLE_SNV_ADDR = 0x3F000。
+ */
 MEMORY
 {
- 
-	FLASH (rx) : ORIGIN = 0x00000000, LENGTH = 240K
-	RAM (xrw) : ORIGIN = 0x20000000, LENGTH = 12K 
+
+	FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 236K
+	SNV   (rx)  : ORIGIN = 0x0003F000, LENGTH = 4K
+	RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 12K
 }
 
 SECTIONS
